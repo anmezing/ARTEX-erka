@@ -1,0 +1,45 @@
+{
+  "_comment": "ARTEX 渗透工具版本清单。改这里后跑 ./scripts/update-tools.sh binaries 重建沙箱镜像。",
+  "nuclei": {
+    "version": "3.3.9",
+    "bin": "nuclei",
+    "source": "https://github.com/projectdiscovery/nuclei/releases/download/v{version}/nuclei_{version}_linux_amd64.zip",
+    "build_arg": "NUCLEI_VERSION"
+  },
+  "subfinder": {
+    "version": "2.6.7",
+    "bin": "subfinder",
+    "source": "https://github.com/projectdiscovery/subfinder/releases/download/v{version}/subfinder_{version}_linux_amd64.zip",
+    "build_arg": "SUBFINDER_VERSION"
+  },
+  "ffuf": {
+    "version": "2.1.0",
+    "bin": "ffuf",
+    "source": "https://github.com/ffuf/ffuf/releases/download/v{version}/ffuf_{version}_linux_amd64.tar.gz",
+    "build_arg": "FFUF_VERSION"
+  },
+  "dependency-check": {
+    "version": "13.0.0",
+    "bin": "dependency-check.sh",
+    "source": "https://github.com/dependency-check/DependencyCheck/releases/download/v{version}/dependency-check-{version}-release.zip",
+    "build_arg": "DC_VERSION"
+  },
+  "sqlmap": {
+    "version": "latest(pip)",
+    "bin": "sqlmap",
+    "source": "pypi:tuna",
+    "build_arg": null
+  },
+  "nuclei-templates": {
+    "version": "main-branch",
+    "path": "/opt/nuclei-templates",
+    "source": "https://github.com/projectdiscovery/nuclei-templates/archive/refs/heads/main.zip",
+    "updatable": true
+  },
+  "seclists-common": {
+    "version": "master",
+    "path": "/opt/wordlists/common.txt",
+    "source": "https://raw.githubusercontent.com/danielmiessler/SecLists/master/Discovery/Web-Content/common.txt",
+    "updatable": false
+  }
+}

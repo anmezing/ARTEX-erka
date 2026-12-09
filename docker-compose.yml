@@ -36,13 +36,37 @@ services:
       - artex-internal
     restart: unless-stopped
 
+  # 仅用于构建沙箱镜像（含 OWASP Dependency-Check），构建完即退出。
+  sandbox-image:
+    build:
+      context: .
+      dockerfile: Dockerfile.sandbox.sca
+      args:
+        DC_URL: ${DC_URL:-}
+    image: ${ARTEX_SANDBOX_IMAGE:-artex-sandbox-sca:1.0}
+    entrypoint: ["/bin/sh", "-c", "true"]
+    restart: "no"
+
   artex:
-    image: ${ARTEX_IMAGE:-ruoji6/artex}:${ARTEX_TAG:-latest}
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        GOPROXY: ${GOPROXY:-https://proxy.golang.org,direct}
+        NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmjs.org}
+        BASE_IMAGE: ${ARTEX_BASE_IMAGE:-ruoji6/artex:latest}
+        GO_TARBALL_URL: ${GO_TARBALL_URL:-https://golang.google.cn/dl}
+        NODE_TARBALL_URL: ${NODE_TARBALL_URL:-https://npmmirror.com/mirrors/node}
+        GO_VERSION: ${GO_VERSION:-1.26.10}
+        NODE_VERSION: ${NODE_VERSION:-22.11.0}
+    image: artex-local:sca
     depends_on:
       postgres:
         condition: service_healthy
       docker-socket-proxy:
         condition: service_started
+      sandbox-image:
+        condition: service_completed_successfully
     environment:
       TZ: Asia/Shanghai
       ARTEX_PG_DSN: postgres://${POSTGRES_USER:-artex}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-artex}?sslmode=disable
@@ -61,6 +85,11 @@ services:
       ARTEX_SANDBOX_MODE: ${ARTEX_SANDBOX_MODE:-docker}
       ARTEX_DOCKER_HOST: ${ARTEX_DOCKER_HOST:-http://docker-socket-proxy:2375}
       ARTEX_SANDBOX_IMAGE: ${ARTEX_SANDBOX_IMAGE:-ruoji6/artex-sandbox:latest}
+      # SCA（OWASP Dependency-Check）：NVD 库目录与可选 API Key（首次下载加速）
+      ARTEX_SCA_DATA_DIR: ${ARTEX_SCA_DATA_DIR:-}
+      NVD_API_KEY: ${NVD_API_KEY:-}
+      # nuclei 模板热更新卷（留空 = <ARTEX_HOST_DATA_DIR>/nuclei-templates）
+      ARTEX_NUCLEI_TEMPLATES: ${ARTEX_NUCLEI_TEMPLATES:-}
       ARTEX_SANDBOX_NETWORK: ${ARTEX_SANDBOX_NETWORK:-artex-sandbox}
       ARTEX_SANDBOX_RUNTIME: ${ARTEX_SANDBOX_RUNTIME:-}
       # auto 自动探测 artex-sandbox 网桥网关地址（如 http://172.30.0.1:8788），兼容 enable_icc=false
@@ -83,7 +112,7 @@ services:
       ARTEX_SANDBOX_DNS: ${ARTEX_SANDBOX_DNS:-}
       ARTEX_GATEWAY_TOKEN: ${ARTEX_GATEWAY_TOKEN:-}
     ports:
-      - "8787:8787"
+      - "${ARTEX_PORT:-8787}:8787"
       - "8788:8788"
     volumes:
       # 把数据目录（含 jwt.key、SQLite 等）绑定到项目根目录的 data/，
@@ -106,10 +135,8 @@ services:
   # 独立透明代理网关（#218 Phase 3）：仅本容器持有 CAP_NET_ADMIN，接管 artex-sandbox 网桥的
   # 全部 TCP / DNS / UDP 流量并阻断直连外网 NAT，沙箱容器继续保持非 root + CapDrop: ALL。
   artex-gateway:
+    # 网关不参与二开，直接用官方镜像（避免 up --build 时被拆进编译流程）
     image: ${ARTEX_GATEWAY_IMAGE:-ruoji6/artex-gateway}:${ARTEX_TAG:-latest}
-    build:
-      context: .
-      dockerfile: Dockerfile.gateway
     depends_on:
       artex:
         condition: service_started
@@ -121,7 +148,7 @@ services:
       - /dev/net/tun:/dev/net/tun
     environment:
       TZ: Asia/Shanghai
-      ARTEX_GATEWAY_CONTROL_URL: http://127.0.0.1:8787
+      ARTEX_GATEWAY_CONTROL_URL: http://192.168.0.71:8787
       ARTEX_GATEWAY_MITM_ADDR: 127.0.0.1:8788
       ARTEX_GATEWAY_TOKEN: ${ARTEX_GATEWAY_TOKEN:-}
       ARTEX_GATEWAY_MODE: ${ARTEX_GATEWAY_MODE:-tun}

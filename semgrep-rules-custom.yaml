@@ -1,0 +1,131 @@
+rules:
+  # ── 1. MyBatis ORDER BY 注入 ──
+  - id: artex.mybatis.order-by-injection
+    languages: [generic]
+    severity: ERROR
+    message: >-
+      MyBatis mapper 里 ${} 直接拼进 ORDER BY / 排序字段是 SQL 注入。
+      用 #{} 绑定无法用于列名，正确做法是白名单校验（只允许已知列名 + ASC/DESC）。
+    paths:
+      include:
+        - "*.xml"
+    pattern-regex: '(?i)order\s+by\s+[^;<>]{0,80}\$\{'
+
+  - id: artex.mybatis.dollar-substitution
+    languages: [generic]
+    severity: WARNING
+    message: >-
+      使用了 MyBatis ${} 字符串替换（不走参数绑定）。确认该位置是否可能被用户输入控制；
+      WHERE 条件里的 ${} 同样是注入点。
+    paths:
+      include:
+        - "*.xml"
+      exclude:
+        - "pom.xml"
+        - "settings.xml"
+        - "*pom*.xml"
+        - "test/**"
+    pattern-regex: '\$\{[a-zA-Z_][a-zA-Z0-9_.]*\}'
+
+  # ── 2. Dockerfile 未指定 USER ──
+  - id: artex.dockerfile.run-as-root
+    languages: [generic]
+    severity: WARNING
+    message: >-
+      Dockerfile 缺少 USER 指令，容器默认以 root 运行；一旦应用被 RCE，攻击者在容器内即为 root，
+      横向与提权面显著扩大。加 USER <uid> 并以非 root 运行。
+    paths:
+      include:
+        - "Dockerfile"
+        - "Dockerfile.*"
+        - "*.Dockerfile"
+    patterns:
+      - pattern-regex: '(?m)^\s*FROM\s+'
+      - pattern-not-regex: '(?m)^\s*USER\s+'
+
+  # ── 3. 弱加密模式：SM4/AES/DES CBC、ECB ──
+  - id: artex.crypto.sm4-cbc-ecb
+    languages: [generic]
+    severity: WARNING
+    message: >-
+      SM4 使用 CBC/ECB 模式：CBC 配静态 IV 可被填充预言/比特翻转攻击，ECB 无 IV 且暴露明文模式。
+      改用 GCM（认证加密），或至少随机 IV + 完整性校验。
+    pattern-regex: '(?i)SM4[^,;)]{0,40}(CBC|ECB)|(CBC|ECB)[^,;)]{0,40}SM4'
+
+  - id: artex.crypto.aes-ecb
+    languages: [generic]
+    severity: WARNING
+    message: AES 使用 ECB 模式（无 IV、无完整性），改用 GCM。
+    pattern-regex: '(?i)AES/(ECB|CBC)/NoPadding|Cipher\.getInstance\(\s*["'']AES/ECB'
+
+  # ── 4. 前端硬编码加密密钥 ──
+  - id: artex.js.hardcoded-crypto-key
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >-
+      前端代码里硬编码加密密钥/IV：任何人拿到 JS 就能解密或伪造。密钥必须留在服务端，
+      前端只做传输层保护（TLS）。
+    patterns:
+      - pattern-either:
+          - pattern-regex: '(?i)(aes|sm4|crypto)[_-]?(key|secret|iv)\s*[:=]\s*["''][A-Za-z0-9+/=]{16,}["'']'
+          - pattern-regex: '(?i)(encryptKey|decryptKey|secretKey)\s*[:=]\s*["''][^"'']{12,}["'']'
+
+  # ── 5. Maven / 构建配置里的明文凭据 ──
+  - id: artex.pom.plaintext-password
+    languages: [generic]
+    severity: ERROR
+    message: >-
+      pom.xml / settings.xml 里明文存放密码（如 docker registry）。改用 CI secrets 或凭据注入，
+      并轮换已泄露的密码。
+    paths:
+      include:
+        - "pom.xml"
+        - "settings.xml"
+        - "*.pom"
+    pattern-regex: '(?i)<(password|passwd|registryPassword|dockerPassword)>\s*[^<$][^<]{2,}</'
+
+  # ── 6. iOS ATS 例外（Info.plist）──
+  - id: artex.ios.ats-insecure-exception
+    languages: [generic]
+    severity: WARNING
+    message: >-
+      Info.plist 声明了 ATS 例外（允许明文 HTTP 或降低 TLS 要求）。即使是 debug 配置也不该进版本库，
+      更不该带到生产包。移除 NSExceptionDomains 里的 NSExceptionAllowsInsecureHTTPLoads。
+    paths:
+      include:
+        - "Info.plist"
+        - "*.plist"
+    pattern-regex: '(?i)NSExceptionAllowsInsecureHTTPLoads|NSAllowsArbitraryLoads|NSExceptionAllowsInsecureHTTPSLoads'
+
+  # ── 7. iOS 文件共享开启 ──
+  - id: artex.ios.file-sharing-enabled
+    languages: [generic]
+    severity: WARNING
+    message: >-
+      UIFileSharingEnabled=true 让 Documents 目录可通过 iTunes/Finder 导出。
+      若其中存有缓存数据、下载的票据或令牌，等同一键泄露。关闭该项或改用临时目录存放敏感数据。
+    paths:
+      include:
+        - "Info.plist"
+        - "*.plist"
+    pattern-regex: '(?i)<key>UIFileSharingEnabled</key>\s*<true/>'
+
+  # ── 8. 非临时性 OAuth 浏览器会话 ──
+  - id: artex.ios.non-ephemeral-oauth-session
+    languages: [generic]
+    severity: WARNING
+    message: >-
+      ASWebAuthenticationSession 的 prefersEphemeralWebBrowserSession 设为 false，
+      OAuth 会话 cookie 与 Safari 共享并在认证后残留，可被复用。设为 true。
+    pattern-regex: '(?i)prefersEphemeralWebBrowserSession\s*[=:]\s*false'
+
+  # ── 9. 敏感凭据被 debug 日志输出 ──
+  - id: artex.logging.credential-log
+    languages: [generic]
+    severity: WARNING
+    message: >-
+      日志语句中出现 access_token / authorization_code / code_verifier / password 等敏感值，
+      会落进设备日志或服务端日志。日志脱敏后再输出。
+    pattern-regex: '(?i)(log|print|NSLog|logger)[.(][^\n]{0,80}(access_token|authorization_code|code_verifier|refresh_token|password)'
+
+

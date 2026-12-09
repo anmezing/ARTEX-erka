@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/agent"
+	"github.com/Autumn-27/artex/internal/sca"
+	"github.com/Autumn-27/artex/internal/vapttools"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/intercept"
 	"github.com/Autumn-27/norma/permission"
@@ -89,6 +91,15 @@ func (s *Server) orchestrationTools() []actool.CoreTool {
 		s.toolCreateTaskSchedule(),
 		s.toolUpdateTaskSchedule(),
 		s.toolDeleteTaskSchedule(),
+		sca.New(), // SCA：依赖组件漏洞扫描（Dependency-Check）
+		vapttools.NewNucleiScan(),    // 模板化已知漏洞检测
+		vapttools.NewSubdomainEnum(), // 被动子域枚举
+		vapttools.NewDirBrute(),      // 目录/文件爆破
+		vapttools.NewSQLMapScan(),    // SQL 注入检测
+		vapttools.NewSASTScan(),      // 源码静态审计（semgrep）
+		vapttools.NewSecretScan(),    // 硬编码凭据扫描（gitleaks）
+		vapttools.NewRepoAudit(),     // 一键源码审计（clone + sast + secret + sca）
+		vapttools.NewMobileScan(),    // APK/IPA 静态审计
 	}, s.findingCaseTools()...)
 }
 
@@ -670,6 +681,11 @@ func (s *Server) deriveTaskStatus(t *Task) string {
 // agents). First-insert only, like the traffic seeds.
 func defaultOrchestrationToolBindings(name string) json.RawMessage {
 	switch {
+	case name == "sca_scan":
+		return json.RawMessage(`["auto","mainagent","pentest","worker"]`)
+	case name == "nuclei_scan" || name == "subdomain_enum" || name == "dir_brute" || name == "sqlmap_scan" ||
+		name == "sast_scan" || name == "secret_scan" || name == "repo_audit" || name == "mobile_scan":
+		return json.RawMessage(`["auto","mainagent","pentest","worker"]`)
 	case name == "resume_task":
 		return json.RawMessage(`["auto","mainagent"]`)
 	case name == "list_proxy_pool" || name == "set_task_proxy" ||

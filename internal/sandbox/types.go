@@ -36,6 +36,14 @@ const ContainerWorkDir = "/workspace"
 // ContainerCACertPath is where the recording MITM proxy CA cert is mounted read-only.
 const ContainerCACertPath = "/etc/artex/ca.crt"
 
+// ContainerSCADir 是沙箱内挂载 SCA（Dependency-Check）NVD 数据卷的路径。
+// 宿主机目录由 ARTEX_SCA_DATA_DIR 指定，跨任务共享，避免每个任务重新下载 NVD 库。
+const ContainerSCADir = "/opt/sca-data"
+
+// ContainerNucleiTemplates 是挂载"可热更新模板卷"的路径。镜像自带基线模板在
+// /opt/nuclei-templates；卷里有内容时优先使用卷（无需重建镜像即可更新模板）。
+const ContainerNucleiTemplates = "/opt/nuclei-templates-extra"
+
 // ContainerSystemCABundlePath is where the merged system + ARTEX MITM CA bundle
 // is mounted read-only so static Go binaries and system TLS libraries trust the
 // recording proxy without needing root or runtime update-ca-certificates (#218 Phase 3).
@@ -79,6 +87,12 @@ type Config struct {
 	AutoStopOnComplete bool
 	SessionIdleMinutes int
 	InstanceID         string
+	// SCADataDir 宿主机上的 SCA 数据目录（NVD 库 + 更新锁），挂载进沙箱复用。
+	SCADataDir string
+	// NVDAPIKey 可选：透传给沙箱内的 Dependency-Check，加快 NVD 库首次下载。
+	NVDAPIKey string
+	// NucleiTemplatesDir 宿主机上的 nuclei 模板目录（可热更新，挂载进沙箱）。
+	NucleiTemplatesDir string
 }
 
 // RuntimeOverrides carries settings editable from the Settings UI / API.
@@ -121,6 +135,10 @@ func ConfigFromEnv(dataDir, caCertPath string) Config {
 	user := strings.TrimSpace(os.Getenv("ARTEX_SANDBOX_USER"))
 	if user == "" {
 		user = "1000:1000"
+	}
+	tplDir := strings.TrimSpace(os.Getenv("ARTEX_NUCLEI_TEMPLATES"))
+	if tplDir == "" {
+		tplDir = filepath.Join(hostDataDir, "nuclei-templates")
 	}
 	instanceID := strings.TrimSpace(os.Getenv("ARTEX_SANDBOX_INSTANCE"))
 	if instanceID == "" {

@@ -60,3 +60,15 @@ Thumbs.db
 /bench/
 /Dockerfile.bench
 /Dockerfile.bench.v2
+
+# SCA 二开：本地构建产物与素材（不要进仓库）
+artex-new
+artex-before-sca
+sca-assets/
+
+# 二开过程中产生的本地备份 / 快照 / 补丁（含真实凭据或资产，绝不提交）
+*.bak
+*.bak.*
+.env.backup.*
+*.patch
+scripts/snapshots/

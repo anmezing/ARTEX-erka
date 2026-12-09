@@ -702,11 +702,24 @@ func (m *Manager) Ensure(ctx context.Context, t Target) (string, error) {
 
 	hostRoot := cfg.MapDataPathToHost(localRoot)
 	binds := []string{hostRoot + ":" + ContainerWorkDir + ":rw"}
+	// SCA（Dependency-Check）数据卷：跨任务共享 NVD 库，首次由沙箱内 sca 命令自动初始化。
+	if cfg.SCADataDir != "" {
+		_ = ensureWritableDir(cfg.SCADataDir, cfg.User)
+		binds = append(binds, cfg.SCADataDir+":"+ContainerSCADir+":rw")
+	}
+	// nuclei 模板热更新卷：卷内非空时优先于镜像基线（见 internal/vapttools）。
+	if cfg.NucleiTemplatesDir != "" {
+		_ = ensureWritableDir(cfg.NucleiTemplatesDir, cfg.User)
+		binds = append(binds, cfg.NucleiTemplatesDir+":"+ContainerNucleiTemplates+":ro")
+	}
 	baseEnv := []string{
 		"HOME=/tmp",
 		"TERM=dumb",
 		"ARTEX_SANDBOX=1",
 		"ARTEX_WORKSPACE=" + ContainerWorkDir,
+	}
+	if cfg.NVDAPIKey != "" {
+		baseEnv = append(baseEnv, "NVD_API_KEY="+cfg.NVDAPIKey)
 	}
 	if cfg.AllowNetRaw {
 		baseEnv = append(baseEnv, "NMAP_PRIVILEGED=1")

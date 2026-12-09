@@ -1,0 +1,131 @@
+# syntax=docker/dockerfile:1
+#
+# ARTEX 沙箱镜像 · VAPT 工具链版
+#
+# 在官方 ruoji6/artex-sandbox 基础上加入：
+#   - OWASP Dependency-Check（SCA，NVD 数据走挂载卷）
+#   - nuclei + subfinder + ffuf（Go 工具，经 GitHub 代理下载）
+#   - nuclei-templates（预置，避免任务内联网拉取）
+#   - sqlmap（pip）
+#   - SecLists 精简字典（/opt/wordlists/common.txt）
+#
+# 构建：
+#   docker build -f Dockerfile.sandbox.sca -t artex-sandbox-sca:1.0 .
+#   国内可指定 --build-arg GH_PROXY=https://gh-proxy.com
+#
+FROM ruoji6/artex-sandbox:latest
+
+USER root
+
+ARG DC_VERSION=13.0.0
+ARG DC_URL=""
+ARG GH_PROXY=https://gh-proxy.com
+ARG NUCLEI_VERSION=3.3.9
+ARG SUBFINDER_VERSION=2.6.7
+ARG FFUF_VERSION=2.1.0
+ARG GITLEAKS_VERSION=8.21.2
+ARG APKTOOL_VERSION=2.10.0
+ARG PIP_INDEX=https://pypi.tuna.tsinghua.edu.cn/simple
+ARG DEBIAN_FRONTEND=noninteractive
+
+# JRE 17 + 解压工具（Dependency-Check 运行依赖）
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        openjdk-17-jre-headless unzip \
+    && rm -rf /var/lib/apt/lists/*
+
+# ---------- Dependency-Check（SCA）----------
+RUN set -eux; \
+    url="${DC_URL:-https://github.com/dependency-check/DependencyCheck/releases/download/v${DC_VERSION}/dependency-check-${DC_VERSION}-release.zip}"; \
+    echo "downloading $url"; \
+    curl -fsSL --retry 3 --max-time 900 -o /tmp/dc.zip "$url"; \
+    unzip -q /tmp/dc.zip -d /opt; \
+    rm -f /tmp/dc.zip; \
+    mv /opt/dependency-check /opt/dc-tmp 2>/dev/null || true; \
+    ls /opt/dc-tmp >/dev/null 2>&1 && mv /opt/dc-tmp /opt/dependency-check; \
+    chmod +x /opt/dependency-check/bin/dependency-check.sh; \
+    chown -R 1000:1000 /opt/dependency-check; \
+    /opt/dependency-check/bin/dependency-check.sh --version
+
+# ---------- Go 工具链（nuclei / subfinder / ffuf）----------
+RUN set -eux; \
+    mkdir -p /opt/tools /opt/wordlists /opt/nuclei-templates; \
+    curl -fsSL --retry 3 "${GH_PROXY}/https://github.com/projectdiscovery/nuclei/releases/download/v${NUCLEI_VERSION}/nuclei_${NUCLEI_VERSION}_linux_amd64.zip" -o /tmp/nuclei.zip; \
+    curl -fsSL --retry 3 "${GH_PROXY}/https://github.com/projectdiscovery/subfinder/releases/download/v${SUBFINDER_VERSION}/subfinder_${SUBFINDER_VERSION}_linux_amd64.zip" -o /tmp/subfinder.zip; \
+    curl -fsSL --retry 3 "${GH_PROXY}/https://github.com/ffuf/ffuf/releases/download/v${FFUF_VERSION}/ffuf_${FFUF_VERSION}_linux_amd64.tar.gz" -o /tmp/ffuf.tgz; \
+    unzip -q -o /tmp/nuclei.zip -d /opt/tools; \
+    unzip -q -o /tmp/subfinder.zip -d /opt/tools; \
+    tar -xzf /tmp/ffuf.tgz -C /opt/tools ffuf; \
+    chmod +x /opt/tools/*; \
+    ln -sf /opt/tools/nuclei /usr/local/bin/nuclei; \
+    ln -sf /opt/tools/subfinder /usr/local/bin/subfinder; \
+    ln -sf /opt/tools/ffuf /usr/local/bin/ffuf; \
+    rm -f /tmp/nuclei.zip /tmp/subfinder.zip /tmp/ffuf.tgz; \
+    nuclei -version; subfinder -version; ffuf -V
+
+# ---------- gitleaks（硬编码凭据扫描）----------
+RUN set -eux; \
+    curl -fsSL --retry 3 "${GH_PROXY}/https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" -o /tmp/gl.tgz; \
+    tar -xzf /tmp/gl.tgz -C /opt/tools gitleaks; \
+    chmod +x /opt/tools/gitleaks; \
+    ln -sf /opt/tools/gitleaks /usr/local/bin/gitleaks; \
+    rm -f /tmp/gl.tgz; \
+    gitleaks version
+
+# ---------- apktool（APK 静态审计）----------
+RUN set -eux; \
+    curl -fsSL --retry 3 "${GH_PROXY}/https://github.com/iBotPeaches/Apktool/releases/download/v${APKTOOL_VERSION}/apktool_${APKTOOL_VERSION}.jar" -o /opt/tools/apktool.jar; \
+    printf '#!/bin/sh\nexec java -jar /opt/tools/apktool.jar "$@"\n' > /usr/local/bin/apktool; \
+    chmod +x /usr/local/bin/apktool; \
+    chown 1000:1000 /opt/tools/apktool.jar; \
+    apktool --version
+
+# ---------- semgrep 规则（离线，避免运行时访问 semgrep.dev 的 TLS 问题）----------
+RUN set -eux; \
+    git clone --depth 1 https://gh-proxy.com/https://github.com/semgrep/semgrep-rules /opt/semgrep-rules; \
+    rm -rf /opt/semgrep-rules/.git; \
+    find /opt/semgrep-rules -name '*.yaml' | wc -l; \
+    mkdir -p /opt/semgrep-rules/artex-custom; \
+    chown -R 1000:1000 /opt/semgrep-rules
+
+COPY semgrep-rules-custom.yaml /opt/semgrep-rules/artex-custom/artex-custom.yaml
+RUN chown -R 1000:1000 /opt/semgrep-rules/artex-custom
+
+# ---------- nuclei 模板 + 字典 ----------
+RUN set -eux; \
+    curl -fsSL --retry 3 --max-time 900 "${GH_PROXY}/https://github.com/projectdiscovery/nuclei-templates/archive/refs/heads/main.zip" -o /tmp/tpl.zip; \
+    unzip -q /tmp/tpl.zip -d /tmp/tpl; \
+    cp -r /tmp/tpl/nuclei-templates-main/. /opt/nuclei-templates/; \
+    rm -rf /tmp/tpl /tmp/tpl.zip; \
+    curl -fsSL --retry 3 "${GH_PROXY}/https://raw.githubusercontent.com/danielmiessler/SecLists/master/Discovery/Web-Content/common.txt" -o /opt/wordlists/common.txt; \
+    chown -R 1000:1000 /opt/tools /opt/nuclei-templates /opt/wordlists; \
+    echo "templates=$(find /opt/nuclei-templates -name '*.yaml' | wc -l) words=$(wc -l < /opt/wordlists/common.txt)"
+
+# ---------- sqlmap ----------
+RUN pip install --no-cache-dir -i "${PIP_INDEX}" sqlmap semgrep \
+    && sqlmap --version \
+    && semgrep --version
+
+# ---------- sca 包装命令 ----------
+RUN mkdir -p /w /opt/sca-data && chown 1000:1000 /w /opt/sca-data
+RUN printf '%s\n' \
+    '#!/bin/sh' \
+    '# sca <源码目录> [项目名] [输出目录]' \
+    'set -u' \
+    'SRC="${1:-/w}"; PROJ="${2:-sca}"; OUT="${3:-$HOME/sca-out}"' \
+    'DATA="${ARTEX_SCA_DATA_DIR:-/opt/sca-data}"' \
+    'DC=/opt/dependency-check/bin/dependency-check.sh' \
+    'mkdir -p "$DATA" "$OUT" || { echo "sca: 无法创建 $DATA / $OUT" >&2; exit 1; }' \
+    'KEY="${NVD_API_KEY:-}"' \
+    'if [ -z "$KEY" ] && [ -r "$DATA/nvd.key" ]; then KEY=$(cat "$DATA/nvd.key"); fi' \
+    'if ! ls "$DATA"/*.mv.db >/dev/null 2>&1; then' \
+    '  echo "sca: 首次运行，正在初始化 NVD 漏洞库（联网下载，通常 10~30 分钟）..." >&2' \
+    '  "$DC" --update --data "$DATA" ${KEY:+--nvdApiKey "$KEY"} >&2 || { echo "sca: NVD 初始化失败（检查网络或 NVD_API_KEY）" >&2; exit 2; }' \
+    'fi' \
+    'exec "$DC" --project "$PROJ" --scan "$SRC" --data "$DATA" \' \
+    '  --format JSON --format HTML --out "$OUT" \' \
+    '  --noupdate --disableCentral --disableOssIndex --disableVersionCheck \' \
+    '  --failOnCVSS 11 ${KEY:+--nvdApiKey "$KEY"}' \
+    > /usr/local/bin/sca && chmod +x /usr/local/bin/sca
+
+USER 1000:1000
+WORKDIR /w
